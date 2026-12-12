@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topic-init
+  namespace: financial-events
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: topic-init
+          image: apache/kafka:3.8.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              BOOTSTRAP="kafka-0.kafka-headless.financial-events.svc.cluster.local:9092,kafka-1.kafka-headless.financial-events.svc.cluster.local:9092,kafka-2.kafka-headless.financial-events.svc.cluster.local:9092"
+              echo "Waiting for all 3 Kafka brokers to be reachable..."
+              for i in $(seq 1 60); do
+                if /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server "$BOOTSTRAP" >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 3
+              done
+
+              echo "Creating topic: financial.transactions (6 partitions, RF=3, min.insync.replicas=2)"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
+                --create --if-not-exists \
+                --topic financial.transactions \
+                --partitions 6 \
+                --replication-factor 3 \
+                --config min.insync.replicas=2 \
+                --config retention.ms=604800000
+
+              echo "Creating topic: financial.transactions.dlq (3 partitions, RF=3, min.insync.replicas=2)"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
+                --create --if-not-exists \
+                --topic financial.transactions.dlq \
+                --partitions 3 \
+                --replication-factor 3 \
+                --config min.insync.replicas=2 \
+                --config retention.ms=1209600000
+
+              echo "Topic verification:"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --describe
